@@ -438,6 +438,48 @@ func TestParseDeviceInfoYubiKey4MayOmitEnabledUSB(t *testing.T) {
 	}
 }
 
+// The fields follow a YubiKey 6.0.0 beta 1 response with the serial replaced.
+func TestParseDeviceInfoFirmware6OmitsAutoEject(t *testing.T) {
+	first := []byte{
+		0x01, 2, 0x17, 0x3f,
+		0x03, 2, 0x17, 0x3e,
+		0x02, 4, 0, 1, 2, 3,
+		0x04, 1, 3,
+		0x05, 3, 0, 0, 1,
+		0x07, 1, 15,
+		0x08, 1, 0,
+		0x0d, 2, 0x07, 0x3f,
+		0x0e, 2, 0x07, 0x3e,
+		0x0a, 1, 0,
+		0x10, 1, 3,
+	}
+	qualifier := func(major, releaseType byte) []byte {
+		return infoPage(0x19, 14, 1, 3, major, 0, 0, 2, 1, releaseType, 3, 4, 0, 0, 0, 1)
+	}
+
+	info, err := ParseDeviceInfoPages(infoPage(first...), qualifier(6, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	requireEqual(t, info.AutoEjectTimeout, uint16(0))
+	requireEqual(t, info.EffectiveFirmwareVersion(), FirmwareVersion{Major: 6})
+
+	if _, ok := info.RawFields[0x06]; ok {
+		t.Error("omitted auto-eject timeout acquired a raw value")
+	}
+
+	final := infoPage(append(withoutTag(baseFields(), 0x06), 0x05, 3, 6, 0, 0)...)
+	if _, err := ParseDeviceInfo(final); err != nil {
+		t.Errorf("final firmware 6: %v", err)
+	}
+
+	// Prerelease firmware 5 must still report the timeout.
+	if _, err := ParseDeviceInfoPages(infoPage(first...), qualifier(5, 1)); !errors.Is(err, ErrInvalidDeviceInfo) {
+		t.Errorf("firmware 5 without auto-eject timeout: %v", err)
+	}
+}
+
 func TestParseDeviceInfoRequiresPairedNFCFields(t *testing.T) {
 	for _, tag := range []byte{0x0d, 0x0e} {
 		if _, err := ParseDeviceInfo(completeInfoPage(tag, 2, 0, 0)); !errors.Is(err, ErrInvalidDeviceInfo) {

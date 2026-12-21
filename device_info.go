@@ -100,7 +100,8 @@ const (
 
 // DeviceInfo contains reported management values; nil pointers mark absent TLVs.
 // RawFields owns a copy of every tag's last value. Parsing applies no firmware
-// corrections or model inference.
+// corrections or model inference. AutoEjectTimeout is zero when firmware 6 or
+// later omits it.
 type DeviceInfo struct {
 	SupportedUSBCapabilities Capability        `json:"supportedUSBCapabilities"`
 	SerialNumber             *uint32           `json:"serialNumber,omitempty"`
@@ -162,11 +163,16 @@ func ParseDeviceInfoPages(pages ...[]byte) (DeviceInfo, error) {
 	// YubiKey 4 may omit enabled USB capabilities.
 	for _, tag := range [...]byte{
 		tagUSBSupported, tagFormFactor, tagFirmwareVersion,
-		tagAutoEjectTimeout, tagChallengeTimeout, tagDeviceFlags, tagLocked,
+		tagChallengeTimeout, tagDeviceFlags, tagLocked,
 	} {
 		if _, ok := info.RawFields[tag]; !ok {
 			return DeviceInfo{}, fmt.Errorf("%w: missing required tag 0x%02x", ErrInvalidDeviceInfo, tag)
 		}
+	}
+
+	// Firmware 6 removed touch eject and no longer reports its timeout.
+	if _, ok := info.RawFields[tagAutoEjectTimeout]; !ok && info.EffectiveFirmwareVersion().Major < 6 {
+		return DeviceInfo{}, fmt.Errorf("%w: missing required tag 0x%02x", ErrInvalidDeviceInfo, tagAutoEjectTimeout)
 	}
 
 	if info.EnabledUSBCapabilities == nil && info.FirmwareVersion.Major != 4 {

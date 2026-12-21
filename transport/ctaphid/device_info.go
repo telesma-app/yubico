@@ -30,7 +30,10 @@ var _ VendorTransport = (*lowlevel.Transport)(nil)
 // ReadDeviceInfo reads and parses Yubico device information through an existing
 // CTAPHID vendor-command channel. The caller retains ownership of transport.
 func ReadDeviceInfo(ctx context.Context, transport VendorTransport) (yubico.DeviceInfo, error) {
-	var pages [][]byte
+	var (
+		pages     [][]byte
+		remaining int
+	)
 
 	for page := 0; ; page++ {
 		response, err := transport.Vendor(ctx, CommandGetDeviceInfo, []byte{byte(page)})
@@ -45,16 +48,23 @@ func ReadDeviceInfo(ctx context.Context, transport VendorTransport) (yubico.Devi
 
 		pages = append(pages, response.Data)
 
-		more, err := moreDeviceInfoPages(response.Data)
+		count, reported, err := remainingDeviceInfoPages(response.Data)
 		if err != nil {
 			return yubico.DeviceInfo{}, err
 		}
 
-		if !more {
+		// A page without a count continues the one reported earlier.
+		if reported {
+			remaining = count
+		} else if remaining > 0 {
+			remaining--
+		}
+
+		if remaining == 0 {
 			break
 		}
 
-		if page == 255 {
+		if page+remaining > 255 {
 			return yubico.DeviceInfo{}, fmt.Errorf("%w: pagination exceeds page 255", yubico.ErrInvalidDeviceInfo)
 		}
 	}
@@ -62,16 +72,23 @@ func ReadDeviceInfo(ctx context.Context, transport VendorTransport) (yubico.Devi
 	return yubico.ParseDeviceInfoPages(pages...)
 }
 
-func moreDeviceInfoPages(data []byte) (bool, error) {
+// remainingDeviceInfoPages returns the number of pages that follow data and
+// whether data reports it. Firmware 5.8 has two pages and reports 1 on the first;
+// firmware 6 reports a larger count once, on the first page. The count also
+// covers the older reading of the field as a flag on every nonfinal page.
+func remainingDeviceInfoPages(data []byte) (int, bool, error) {
 	if len(data) == 0 || int(data[0]) != len(data)-1 {
-		return false, fmt.Errorf("%w: total length does not match payload", yubico.ErrInvalidDeviceInfo)
+		return 0, false, fmt.Errorf("%w: total length does not match payload", yubico.ErrInvalidDeviceInfo)
 	}
 
-	var more bool
+	var (
+		remaining int
+		reported  bool
+	)
 
 	for fields := data[1:]; len(fields) > 0; {
 		if len(fields) < 2 || int(fields[1]) > len(fields)-2 {
-			return false, fmt.Errorf("%w: truncated TLV", yubico.ErrInvalidDeviceInfo)
+			return 0, false, fmt.Errorf("%w: truncated TLV", yubico.ErrInvalidDeviceInfo)
 		}
 
 		tag, length := fields[0], int(fields[1])
@@ -82,12 +99,12 @@ func moreDeviceInfoPages(data []byte) (bool, error) {
 			continue
 		}
 
-		if len(value) != 1 || value[0] > 1 {
-			return false, fmt.Errorf("%w: invalid pagination field", yubico.ErrInvalidDeviceInfo)
+		if len(value) != 1 {
+			return 0, false, fmt.Errorf("%w: invalid pagination field", yubico.ErrInvalidDeviceInfo)
 		}
 
-		more = value[0] == 1
+		remaining, reported = int(value[0]), true
 	}
 
-	return more, nil
+	return remaining, reported, nil
 }

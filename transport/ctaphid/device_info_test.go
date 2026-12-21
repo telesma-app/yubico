@@ -220,7 +220,25 @@ func TestReadDeviceInfoPagination(t *testing.T) {
 			wantPages: 1,
 		},
 		{
-			name: "reject invalid continuation flag",
+			name: "count on first page only",
+			responses: map[byte]lowlevel.VendorResponse{
+				0: {Data: completeInfoPage(0x10, 1, 3)},
+				1: {Data: []byte{0}},
+				2: {Data: []byte{0}},
+				3: {Data: []byte{0}},
+			},
+			wantPages: 4,
+		},
+		{
+			name: "invalid count length",
+			responses: map[byte]lowlevel.VendorResponse{
+				0: {Data: []byte{4, 0x10, 2, 0, 1}},
+			},
+			wantPages: 1,
+			invalid:   true,
+		},
+		{
+			name: "count exceeds addressable pages",
 			responses: map[byte]lowlevel.VendorResponse{
 				0: {Data: []byte{3, 0x10, 1, 1}},
 				1: {Data: []byte{3, 0x10, 1, 255}},

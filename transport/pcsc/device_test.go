@@ -280,7 +280,9 @@ func TestDeviceInfoPagination(t *testing.T) {
 	}{
 		{"continuation flag", [][]byte{completeInfoPage(0x10, 1, 1), infoPage(0x10, 1, 1), infoPage()}, false},
 		{"last repeated field", [][]byte{completeInfoPage(0x10, 1, 1, 0x10, 1, 0)}, false},
-		{"invalid continuation flag", [][]byte{infoPage(0x10, 1, 1), infoPage(0x10, 1, 255)}, true},
+		{"count on first page only", [][]byte{completeInfoPage(0x10, 1, 3), infoPage(), infoPage(), infoPage()}, false},
+		{"count exceeds addressable pages", [][]byte{infoPage(0x10, 1, 1), infoPage(0x10, 1, 255)}, true},
+		{"invalid count length", [][]byte{infoPage(0x10, 2, 0, 1)}, true},
 		{"malformed trailing TLV", [][]byte{infoPage(0x10, 1, 1, 0xff)}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
